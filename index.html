@@ -67,7 +67,13 @@ td[data-go]{cursor:pointer}
 td[data-go]:hover{outline:2px solid var(--ink);outline-offset:-2px}
 .flash{animation:flash 1.6s ease-out}
 @keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--ink)}100%{box-shadow:0 0 0 0 transparent}}
-@media (max-width:600px){th,td{width:100px;max-width:100px}}
+td.dc{width:44px;max-width:44px;border-left:2px solid var(--line)}
+th.mth{border-left:2px solid var(--line)}
+td.ln{width:112px;max-width:112px}
+td.dc.both{box-shadow:inset 3px 0 0 var(--ink)}
+td.ft{font-size:12px;color:var(--muted);border-left:2px solid var(--line);background:var(--soft);font-variant-numeric:tabular-nums}
+td.ft b{color:var(--ink)}
+@media (max-width:600px){th,td{width:100px;max-width:100px}td.dc{width:40px;max-width:40px}td.ln{width:96px;max-width:96px}}
 </style>
 </head>
 <body>
@@ -93,7 +99,7 @@ const d0=new Date(), TODAY=toN(d0.getFullYear()+'-'+String(d0.getMonth()+1).padS
 const SHORT={sailgp:'SGP',m32:'M32',rc44:'44',c31:'C31',mr:'MR',other:''};
 const TL={out:'Travel',back:'Travel home',train:'Training',race:'Racing'};
 const cv=c=>`var(--${c})`;
-let D=null, tab='trips', wf='all';
+let D=null, tab='planner', wf='all';
 const ICS=location.href.replace(/[^/]*$/,'')+'sam.ics';
 
 function trips(){
@@ -113,26 +119,46 @@ function trips(){
   return h;
 }
 function planner(){
-  const map=new Map();
-  D.trips.forEach(t=>t.days.forEach(([d,ty])=>{ if(!map.has(d)) map.set(d,{t,ty}); }));
-  D.away.forEach(([d,id])=>{ if(!map.has(d)) map.set(d,{t:D.trips.find(x=>x.id===id),ty:'away'}); });
+  const TY={race:'race',train:'train',out:'trav',back:'trav',away:'awy'};
+  // each trip's days, plus "away between events" days, attached to the trip that follows them
+  const tdays=new Map(D.trips.map(t=>[t.id,new Map(t.days.map(([d,ty])=>[d,ty]))]));
+  D.away.forEach(([d,id])=>{ const m=tdays.get(id); if(m&&!m.has(d)) m.set(d,'away'); });
+  const span=t=>{ const ks=[...tdays.get(t.id).keys()].sort(); return ks.length?[toN(ks[0]),toN(ks[ks.length-1])]:null; };
+  const spans=D.trips.map(t=>({t,sp:span(t)})).filter(v=>v.sp);
   let h=`<div class="legend">${Object.entries(D.classes).filter(([k])=>D.trips.some(t=>t.cls===k)).map(([k,l])=>`<span><i style="background:${cv(k)}"></i>${esc(l)}</span>`).join('')}
     <span><i class="race" style="--c:var(--muted)"></i>Racing</span><span><i class="train" style="--c:var(--muted)"></i>Training</span><span><i class="trav" style="--c:var(--muted)"></i>Travel</span><span><i class="awy" style="--c:var(--muted)"></i>Away between events</span></div>`;
-  const y0=d0.getFullYear(), m0=d0.getMonth(); let last='';
+  const y0=d0.getFullYear(), m0=d0.getMonth();
   for(let y=y0;y<=2027;y++){
     const ms=[]; for(let m=(y===y0?m0:0);m<12;m++) ms.push(m);
-    const f=ms.map(m=>Math.round(Date.UTC(y,m,1)/DAY)), dim=ms.map(m=>new Date(Date.UTC(y,m+1,0)).getUTCDate());
-    let t=`<thead><tr>${ms.map((m,i)=>`<th>${dt(f[i],{month:'short'})}</th>`).join('')}</tr></thead><tbody>`;
-    for(let d=1;d<=31;d++){ t+='<tr>'; ms.forEach((m,i)=>{
-      if(d>dim[i]){t+='<td class="na"></td>';return;}
-      const n=f[i]+d-1, wd=new Date(n*DAY).getUTCDay(), e=map.get(toS(n));
-      let cls=(wd===0||wd===6)?'we':'', st='', nm='';
-      if(e&&e.t){ cls={race:'race',train:'train',out:'trav',back:'trav',away:'awy'}[e.ty]; st=`style="--c:${cv(e.t.cls)}"`;
-        const p=map.get(toS(n-1)); if((e.ty==='race'||e.ty==='train')&&(d===1||!p||p.t!==e.t||!(p.ty==='race'||p.ty==='train'))) nm=(SHORT[e.t.cls]?SHORT[e.t.cls]+' ':'')+e.t.name; }
-      if(n===TODAY) cls+=' tdy';
-      const go=e&&e.t?` data-go="${esc(e.t.id)}" title="${esc(e.t.label+' '+e.t.name)}"`:'';
-      t+=`<td class="${cls}" ${st}${go}><b class="dn">${d}</b><span class="wd">${'SMTWTFS'[wd]}</span>${nm?`<span class="nm">${esc(nm)}</span>`:''}</td>`; }); t+='</tr>'; }
-    h+=`<div class="yr">${y}</div><div class="planner"><table>${t}</tbody></table></div>`;
+    const cols=ms.map(m=>{
+      const first=Math.round(Date.UTC(y,m,1)/DAY), dim=new Date(Date.UTC(y,m+1,0)).getUTCDate(), last=first+dim-1;
+      const evs=spans.map(v=>({t:v.t,s:Math.max(v.sp[0],first),e:Math.min(v.sp[1],last)})).filter(v=>v.s<=v.e).sort((a,b)=>a.s-b.s||(b.e-b.s)-(a.e-a.s));
+      const lanes=[]; evs.forEach(v=>{ let i=lanes.findIndex(l=>l[l.length-1].e<v.s); if(i<0){lanes.push([]);i=lanes.length-1;} lanes[i].push(v); });
+      if(!lanes.length) lanes.push([]);
+      let trav=0, away=0;
+      for(let n=first;n<=last;n++){ const ds=toS(n); const tys=D.trips.map(t=>tdays.get(t.id).get(ds)).filter(Boolean);
+        if(tys.length) away++; if(tys.some(x=>x==='out'||x==='back')) trav++; }
+      return {first,dim,lanes,trav,away};
+    });
+    let t=`<thead><tr>${cols.map(c=>`<th class="mth" colspan="${c.lanes.length+1}">${dt(c.first,{month:'short'})}</th>`).join('')}</tr></thead><tbody>`;
+    for(let d=1;d<=31;d++){ t+='<tr>';
+      for(const c of cols){
+        if(d>c.dim){ t+='<td class="dc na"></td>'+c.lanes.map(()=>'<td class="ln na"></td>').join(''); continue; }
+        const n=c.first+d-1, ds=toS(n), wd=new Date(n*DAY).getUTCDay(), we=(wd===0||wd===6);
+        const busy=c.lanes.filter(l=>l.some(v=>v.s<=n&&v.e>=n)).length;
+        t+=`<td class="dc${we?' we':''}${n===TODAY?' tdy':''}${busy>1?' both':''}"><b class="dn">${d}</b><span class="wd">${'SMTWTFS'[wd]}</span></td>`;
+        for(const lane of c.lanes){
+          const v=lane.find(v=>v.s<=n&&v.e>=n);
+          if(!v){ t+=`<td class="ln${we?' we':''}"></td>`; continue; }
+          const ty=tdays.get(v.t.id).get(ds), prev=tdays.get(v.t.id).get(toS(n-1));
+          const sail=ty==='race'||ty==='train';
+          const nm=sail&&(d===1||!(prev==='race'||prev==='train'))?(SHORT[v.t.cls]?SHORT[v.t.cls]+' ':'')+v.t.name:'';
+          t+=`<td class="ln ${TY[ty]}" style="--c:${cv(v.t.cls)}" data-go="${esc(v.t.id)}" title="${esc(dL(n)+' · '+v.t.label+' '+v.t.name+' · '+(TL[ty]||'Away between events'))}">${nm?`<span class="nm">${esc(nm)}</span>`:''}</td>`;
+        }
+      }
+      t+='</tr>'; }
+    t+=`</tbody><tfoot><tr>${cols.map(c=>`<td class="ft" colspan="${c.lanes.length+1}">Travel days <b>${c.trav}</b></td>`).join('')}</tr><tr>${cols.map(c=>`<td class="ft" colspan="${c.lanes.length+1}">Days away <b>${c.away}</b></td>`).join('')}</tr></tfoot>`;
+    h+=`<div class="yr">${y}</div><div class="planner"><table>${t}</table></div>`;
   }
   return h;
 }
@@ -160,7 +186,7 @@ function calV(){
    <p style="color:var(--muted);font-size:13px;margin:10px 0 0">On a Mac: Calendar → File → New Calendar Subscription, then paste the link. Google Calendar or Outlook: add a calendar from URL using the same link starting with https:// instead of webcal://.</p></section>`;
 }
 function render(){
-  $('nav').innerHTML=[['trips','Trips'],['planner','Planner'],['world','World'],['cal','Add to calendar']].map(([k,l])=>`<button data-tab="${k}" ${tab===k?'aria-current="page"':''}>${l}</button>`).join('');
+  $('nav').innerHTML=[['planner','Planner'],['trips','Trips'],['world','World'],['cal','Add to calendar']].map(([k,l])=>`<button data-tab="${k}" ${tab===k?'aria-current="page"':''}>${l}</button>`).join('');
   if(!D) return;
   const cur=D.trips.find(t=>toN(t.from)<=TODAY&&toN(t.to)>=TODAY);
   if(cur){ let l=cur; while(l.next){ const n=D.trips.find(t=>t.id===l.next); if(!n) break; l=n; } $('now').innerHTML=`Sam is away at <b>${esc(cur.label)} ${esc(cur.name)}</b> · home <b>${dL(toN(l.to)+1)}</b>`; }
